@@ -41,8 +41,8 @@ mod-loader hook. The DLL does two jobs depending on which program loaded it:
 The launcher, on first play, builds `nss5_forge.exe` from the shipped `nss5_forge.exe.stripped`
 (this project's own code, with the game's embedded files removed) and the player's own NSS5.exe,
 checks the result's hash, then starts it. A small progress window shows what it is doing and
-closes when the game window appears. It also checks this repo's GitHub releases and pulls a
-newer build when one is published.
+closes when the game window appears. The release files have no
+internet code since v1.1.0-beta: to update, download the new zip.
 
 Nothing in the game folder is written to. Our build reads the retail assets in place; saves go
 to the usual Documents folder.
@@ -60,19 +60,37 @@ the game keeps inside its exe (fonts, the player sprite, the credits) cannot be 
 a line off. `core` is the engine and is never a content mod. An empty file `Mods/log_all_reads`
 makes the loader log every file the game reads to `Mods/loader.log`, to find what to replace.
 
+## Code mods
+
+A folder in `Mods` with a `mod.ini` is a code mod (the layout of this repo's `mods/`): it
+changes the game's code, not just its files. With the compiler kit unzipped into the game
+folder (`Mods/core/kit`), the launcher builds the game with every code mod present, only when
+they changed, and starts that build. A broken or incomplete mod is left out with the reason;
+if nothing can be built the core game starts. `Mods/code_mods.log` says what happened, `#name`
+in `load_order.txt` turns a code mod off, and holding Shift while the game starts skips them
+once. Details, sizes, timings and release steps: [CODE_MODS.md](CODE_MODS.md).
+
+## Packs
+
+A folder in `Mods` with a `pack.ini` (`name=`, `version=`, `description=`) and no `mod.ini` is a
+pack: the mods inside it load like loose ones, and `#pack folder name` in `load_order.txt` turns
+them all off. Rules: [CODE_MODS.md](CODE_MODS.md#packs).
+
 ## Build
 
-    python modloader/build.py          # winmm.dll and launcher.exe (32-bit MinGW)
-    python modloader/pack_release.py <built nss5_forge exe> <out dir>
+    python modloader/build.py          # winmm.dll, launcher.exe, forge_build.exe (32-bit MinGW)
+    python modloader/kit/make_kit.py <packs dir> --verify        # code mods: source pack + kit
+    python modloader/pack_release.py <built nss5_forge exe> <out dir> [--packs <packs dir>]
+    python modloader/kit/test_codemods.py <packs dir> <work dir> --nss5 <NSS5.exe>
 
-`build.py` also stamps version info into both files (and a manifest into launcher.exe) with
+`build.py` also stamps version info into the three files (and a manifest into the two programs) with
 `stamp.py`, since the toolchain has no resource compiler. Do any code signing after it.
 
 `pack_release.py` strips the game's embedded files out of a built exe and assembles the release
-layout. Needs the BlitzMax toolchain (see the main README) for the compiler.
+layout; with `--packs` it adds the core source pack and writes the compiler kit zip. Needs the
+BlitzMax toolchain (see the main README) for the compiler.
 
-The download zip is rebuilt by CI ([`modloader.yml`](/.github/workflows/modloader.yml)) on every
-change here and on every release, and lives on the `download` branch. CI cannot build the game,
-so `download_zip.py` takes `nss5_forge.exe.stripped` and `refill.bin` from the newest release
-when it carries them, otherwise from the previous zip. Attach both to a release to ship a new game
-build: the launcher updates to it and the zip picks it up.
+The download zip lives on the `download` branch. On every release CI
+([`modloader.yml`](/.github/workflows/modloader.yml)) puts the signed `NSS5-Mod-Loader-TAG.zip`
+attached to it there, as it is. Attach `nss5_forge.exe.stripped` and `refill.bin` too: loaders up
+to v1.0.2-beta update their game from them.

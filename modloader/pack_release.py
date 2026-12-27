@@ -1,7 +1,7 @@
 """Assemble the mod-loader release a player unzips into their game folder.
 
-    python modloader/pack_release.py <built nss5_forge exe> <out dir> [--version TAG]
-    python modloader/pack_release.py --core <dir> <out dir> [--version TAG]
+    python modloader/pack_release.py <built nss5_forge exe> <out dir> [--version TAG] [--packs DIR]
+    python modloader/pack_release.py --core <dir> <out dir> [--version TAG] [--packs DIR]
 
 Lays out, from a freshly built exe and the compiled winmm.dll + launcher.exe in build/:
 
@@ -18,6 +18,17 @@ embedded files zeroed; the launcher refills them from the player's own NSS5.exe 
 
 --core takes nss5_forge.exe.stripped and refill.bin (and installed.txt, if there) from <dir>
 instead of a built exe. CI uses it, since it cannot build the game.
+
+--packs takes make_kit.py's output (modloader/kit/make_kit.py) and adds code-mod support:
+
+    <out>/Mods/core/source/              the core source pack (about 1.8 MB, 0.3 MB zipped)
+    <out>/Mods/core/forge_build.exe      the launcher's code-mod build in a console, for modders
+    <out>-compiler-kit.zip               Mods/core/kit/, a separate download (about 15 MB) that
+                                         only players with code mods need; it unzips into the
+                                         game folder the same way. See modloader/CODE_MODS.md.
+
+The source pack must come from the same assembled tree as the built exe, or code-mod builds
+start from a different core than the one the player has without mods.
 """
 import os
 import shutil
@@ -34,7 +45,16 @@ NOTE = (
     "   in Steam, right click New Star Soccer 5 > Manage > Browse local files.\r\n"
     "3. Press Play in Steam as normal.\r\n\r\n"
     "The first launch takes a second longer while it builds the game from your own copy.\r\n"
-    "To remove the loader, delete winmm.dll and the Mods folder.\r\n"
+    "To remove the loader, delete winmm.dll and the Mods folder.\r\n\r\n"
+    "Unofficial. Not made, supported or endorsed by New Star Games. You need your own copy of the\r\n"
+    "game. Source: https://github.com/pr0sc0per9000/nss5-forge\r\n"
+)
+
+CODE_MODS_NOTE = (
+    "\r\nCode mods (a mod folder with a mod.ini) change the game itself. They need the compiler\r\n"
+    "kit: extract the compiler kit zip into the same folder. The game is then rebuilt with\r\n"
+    "your code mods whenever you add, change or remove one. Mods\\code_mods.log says what\r\n"
+    "happened. Hold Shift while the game starts to play once without code mods.\r\n"
 )
 
 
@@ -46,18 +66,26 @@ def main():
         i = rest.index("--version")
         version = rest[i + 1] if i + 1 < len(rest) else "0"
         del rest[i:i + 2]
+    packs = None
+    if "--packs" in rest:
+        i = rest.index("--packs")
+        packs = rest[i + 1] if i + 1 < len(rest) else ""
+        del rest[i:i + 2]
     if "--core" in rest:
         i = rest.index("--core")
         core_from = rest[i + 1] if i + 1 < len(rest) else ""
         del rest[i:i + 2]
     args = [a for a in rest if not a.startswith("--")]
     if len(args) != (1 if core_from else 2):
-        sys.exit("usage: pack_release.py <built exe> <out dir> [--version TAG]\n"
-                 "       pack_release.py --core <dir> <out dir> [--version TAG]")
+        sys.exit("usage: pack_release.py <built exe> <out dir> [--version TAG] [--packs DIR]\n"
+                 "       pack_release.py --core <dir> <out dir> [--version TAG] [--packs DIR]")
     out = args[-1]
     winmm = os.path.join(BUILD, "winmm.dll")
     launcher = os.path.join(BUILD, "launcher.exe")
     need = [winmm, launcher]
+    if packs is not None:
+        need += [os.path.join(BUILD, "forge_build.exe"), os.path.join(packs, "source", "core.id"),
+                 os.path.join(packs, "kit", "kit.id")]
     if core_from:
         need += [os.path.join(core_from, fn) for fn in ("nss5_forge.exe.stripped", "refill.bin")]
     else:
@@ -85,8 +113,19 @@ def main():
     shutil.copy2(os.path.join(HERE, "mods_icon.png"), os.path.join(core, "mods_icon.png"))
     with open(os.path.join(core, "version.txt"), "w", newline="") as f:
         f.write(version)
+    if packs is not None:
+        shutil.copytree(os.path.join(packs, "source"), os.path.join(core, "source"))
+        shutil.copy2(os.path.join(BUILD, "forge_build.exe"), os.path.join(core, "forge_build.exe"))
+        # which core build this source is: the launcher warns when an update brought a newer
+        # core exe without a matching source pack
+        with open(os.path.join(core, "refill.bin"), "rb") as f:
+            target = f.read(40)[8:40].hex()
+        with open(os.path.join(core, "source", "core_target.txt"), "w", newline="") as f:
+            f.write(target)
     with open(os.path.join(out, "Drop these into your New Star Soccer 5 folder.txt"), "w", newline="") as f:
         f.write(NOTE)
+        if packs is not None:
+            f.write(CODE_MODS_NOTE)
 
     print("release laid out in", out)
     for root, _dirs, files in os.walk(out):
@@ -102,6 +141,16 @@ def main():
                 p = os.path.join(root, fn)
                 z.write(p, os.path.relpath(p, out))
     print("player download: %s (%d bytes)" % (zippath, os.path.getsize(zippath)))
+
+    if packs is not None:
+        kitzip = out.rstrip("\\/") + "-compiler-kit.zip"
+        kit = os.path.join(packs, "kit")
+        with zipfile.ZipFile(kitzip, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+            for root, _dirs, files in os.walk(kit):
+                for fn in files:
+                    p = os.path.join(root, fn)
+                    z.write(p, os.path.join("Mods", "core", "kit", os.path.relpath(p, kit)))
+        print("compiler kit download (code mods only): %s (%d bytes)" % (kitzip, os.path.getsize(kitzip)))
 
 
 if __name__ == "__main__":

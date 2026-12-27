@@ -5,8 +5,6 @@
 
 /* ---------------------------------------------------------------- sha256 */
 
-typedef struct { unsigned int h[8]; unsigned char buf[64]; unsigned long long len; int n; } sha256_t;
-
 static const unsigned int K[64] = {
     0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
     0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
@@ -19,7 +17,7 @@ static const unsigned int K[64] = {
 
 #define ROR(x, n) (((x) >> (n)) | ((x) << (32 - (n))))
 
-static void sha_block(sha256_t *s, const unsigned char *p)
+static void sha_block(forge_sha_ctx *s, const unsigned char *p)
 {
     unsigned int w[64], a, b, c, d, e, f, g, h, t1, t2;
     int i;
@@ -36,29 +34,29 @@ static void sha_block(sha256_t *s, const unsigned char *p)
     s->h[0]+=a; s->h[1]+=b; s->h[2]+=c; s->h[3]+=d; s->h[4]+=e; s->h[5]+=f; s->h[6]+=g; s->h[7]+=h;
 }
 
-static void sha_init(sha256_t *s)
+void forge_sha_init(forge_sha_ctx *s)
 {
     static const unsigned int iv[8] = {0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,
                                        0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19};
     memcpy(s->h, iv, sizeof iv); s->len = 0; s->n = 0;
 }
 
-static void sha_update(sha256_t *s, const unsigned char *p, size_t n)
+void forge_sha_update(forge_sha_ctx *s, const unsigned char *p, size_t n)
 {
     s->len += n;
     while (n--) { s->buf[s->n++] = *p++; if (s->n == 64) { sha_block(s, s->buf); s->n = 0; } }
 }
 
-static void sha_final(sha256_t *s, sha_t *out)
+void forge_sha_final(forge_sha_ctx *s, sha_t *out)
 {
     unsigned long long bits = s->len * 8;
     unsigned char pad = 0x80, len[8];
     int i;
-    sha_update(s, &pad, 1);
+    forge_sha_update(s, &pad, 1);
     pad = 0;
-    while (s->n != 56) sha_update(s, &pad, 1);
+    while (s->n != 56) forge_sha_update(s, &pad, 1);
     for (i = 0; i < 8; i++) len[i] = (unsigned char)(bits >> (56 - 8 * i));
-    sha_update(s, len, 8);
+    forge_sha_update(s, len, 8);
     for (i = 0; i < 8; i++) {
         out->b[4*i]   = s->h[i] >> 24; out->b[4*i+1] = s->h[i] >> 16;
         out->b[4*i+2] = s->h[i] >> 8;  out->b[4*i+3] = s->h[i];
@@ -67,19 +65,19 @@ static void sha_final(sha256_t *s, sha_t *out)
 
 void forge_sha256(const void *data, size_t n, sha_t *out)
 {
-    sha256_t s; sha_init(&s); sha_update(&s, data, n); sha_final(&s, out);
+    forge_sha_ctx s; forge_sha_init(&s); forge_sha_update(&s, data, n); forge_sha_final(&s, out);
 }
 
 int forge_sha_hex(const char *path, char hex[65])
 {
     static unsigned char chunk[65536];
-    sha256_t s; sha_t out; size_t got; int i;
+    forge_sha_ctx s; sha_t out; size_t got; int i;
     FILE *f = fopen(path, "rb");
     if (!f) return 0;
-    sha_init(&s);
-    while ((got = fread(chunk, 1, sizeof chunk, f)) > 0) sha_update(&s, chunk, got);
+    forge_sha_init(&s);
+    while ((got = fread(chunk, 1, sizeof chunk, f)) > 0) forge_sha_update(&s, chunk, got);
     fclose(f);
-    sha_final(&s, &out);
+    forge_sha_final(&s, &out);
     for (i = 0; i < 32; i++) sprintf(hex + 2 * i, "%02x", out.b[i]);
     return 1;
 }
@@ -88,7 +86,7 @@ int forge_sha_hex(const char *path, char hex[65])
 
 #define MAXASSET 64
 #define ALIGN 4
-typedef struct { size_t start, end; } span_t;
+typedef struct { size_t start, end, hdr; unsigned ln; } span_t;   /* hdr: the path BBString */
 
 static int u32(const unsigned char *p) { return p[0] | p[1]<<8 | p[2]<<16 | p[3]<<24; }
 
@@ -128,7 +126,7 @@ static int incbin_spans(const unsigned char *d, size_t n, span_t *out, int max)
         size_t start;
         if (i == 0) start = 0;                      /* fixed up below */
         else { start = hdrs[i-1] + 12 + (size_t)lns[i-1] * 2; start = (start + ALIGN - 1) & ~(size_t)(ALIGN - 1); }
-        out[i].start = start; out[i].end = hdrs[i];
+        out[i].start = start; out[i].end = hdrs[i]; out[i].hdr = hdrs[i]; out[i].ln = lns[i];
     }
     { size_t s = out[0].end; while (s > 0 && d[s-1] != 0) s--; out[0].start = s; }
     for (i = 0; i < count; i++) {
@@ -182,4 +180,43 @@ int forge_refill(unsigned char *stripped, size_t slen,
     forge_sha256(stripped, slen, &got);
     if (memcmp(got.b, target_sha, 32)) { *why = "refilled exe does not match the target build"; return -8; }
     return 0;
+}
+
+/* ---------------------------------------------------------------- asset extraction */
+
+/* Write each Incbin'd asset of the player's NSS5.exe to <dir>\<its path> ("Inc/..."), checked
+   against the manifest, so the compiler can embed them in a code-mod build. These are the
+   player's own files, copied on their machine; nothing of the game ships. */
+int forge_extract_assets(const unsigned char *nss5, size_t nlen,
+                         const unsigned char *man, size_t mlen,
+                         int (*write_file)(const char *relpath, const void *data, size_t n, void *ctx),
+                         void *ctx, const char **why)
+{
+    span_t spans[MAXASSET];
+    sha_t got;
+    unsigned nassets;
+    const unsigned char *rec;
+    int found, i, j;
+
+    *why = "ok";
+    if (mlen < 76 || memcmp(man, "NSSF", 4) || u32(man + 4) != 1) { *why = "bad manifest"; return -1; }
+    nassets = (unsigned)u32(man + 72);
+    rec = man + 76;
+    if (mlen < 76 + (size_t)nassets * 40) { *why = "truncated manifest"; return -2; }
+    found = incbin_spans(nss5, nlen, spans, MAXASSET);
+    if (found < 0 || (unsigned)found != nassets) { *why = "NSS5.exe assets not found"; return -4; }
+    for (i = 0; i < found; i++) {
+        char path[520];
+        const unsigned char *w = nss5 + spans[i].hdr + 12;      /* UTF-16LE, ASCII in practice */
+        size_t alen = spans[i].end - spans[i].start;
+        for (j = 0; j < (int)spans[i].ln && j < (int)sizeof path - 1; j++)
+            path[j] = (w[2*j + 1] == 0 && w[2*j] >= 32 && w[2*j] < 127) ? (char)w[2*j] : '_';
+        path[j] = 0;
+        if (strncmp(path, "Inc/", 4) || strstr(path, "..")) { *why = "unexpected asset path"; return -5; }
+        if (alen != (size_t)u32(rec + i*40 + 4)) { *why = "NSS5.exe asset is the wrong size"; return -5; }
+        forge_sha256(nss5 + spans[i].start, alen, &got);
+        if (memcmp(got.b, rec + i*40 + 8, 32)) { *why = "NSS5.exe asset does not match"; return -7; }
+        if (!write_file(path, nss5 + spans[i].start, alen, ctx)) { *why = "cannot write an asset"; return -9; }
+    }
+    return found;
 }

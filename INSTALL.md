@@ -28,8 +28,7 @@ Needs New Star Soccer 5 on Steam, on Windows.
 
    ![Paste](docs/images/install/4-paste.png)
 
-5. Now just click play. It will automatically install new updates and patches from
-   https://github.com/pr0sc0per9000/nss5-forge.
+5. Now just click play. To update later, download the new zip and paste it over the old files.
 
    ![Main menu](docs/images/install/main-menu.webp)
 

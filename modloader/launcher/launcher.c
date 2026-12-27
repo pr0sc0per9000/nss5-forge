@@ -2,9 +2,15 @@
  *
  * On the player's first click of Play it builds our game from the shipped stripped exe and
  * their own NSS5.exe (no toolchain, about a second), copies the Steam and audio DLLs it needs
- * next to itself, and writes a settings file. A small progress window shows what it is doing
- * and closes the moment the game window appears. Then it waits for the game and exits with the
- * game's code, so the anchor and Steam see the session end.
+ * next to itself, and writes a settings file. When code mods sit in Mods it then builds the
+ * game with them (codemods.c; only when the set changed), or falls back to the core game and
+ * says why. A small progress window shows what it is doing and closes the moment the game
+ * window appears. Then it waits for the game and exits with the game's code, so the anchor
+ * and Steam see the session end.
+ *
+ * Holding Shift while the game starts skips code mods for that session.
+ * NSS5_FORGE_DRYRUN=1 in the environment (tests): no update check, no dialogs, no game; the
+ * exe it would start is written to the end of Mods\code_mods.log.
  *
  * GUI subsystem: no console. Build with -mwindows. (GitHub auto-update is added in update.c.)
  */
@@ -15,6 +21,7 @@
 #include <commctrl.h>
 #include <stdio.h>
 #include "forge_core.h"
+#include "codemods.h"
 #include "update.h"
 
 #define PATHMAX 1024
@@ -154,15 +161,14 @@ static int has_window(DWORD pid)
     return 0;
 }
 
-static DWORD run_game(void)
+static DWORD run_game(const wchar_t *gameexe)
 {
-    wchar_t gameexe[PATHMAX], cmd[PATHMAX];
+    wchar_t cmd[PATHMAX];
     STARTUPINFOW si;
     PROCESS_INFORMATION pi;
     DWORD code = 0;
     int i;
 
-    _snwprintf(gameexe, PATHMAX, L"%ls\\nss5_forge.exe", g_core);
     _snwprintf(cmd, PATHMAX, L"\"%ls\"", gameexe);
     ZeroMemory(&si, sizeof si);
     si.cb = sizeof si;
@@ -183,9 +189,34 @@ static DWORD run_game(void)
     return code;
 }
 
+static int dry_run(void)
+{
+    wchar_t v[8];
+    return GetEnvironmentVariableW(L"NSS5_FORGE_DRYRUN", v, 8) && v[0] == '1';
+}
+
+/* tests: record the decision instead of starting the game */
+static void log_dry_run(const wchar_t *exe)
+{
+    wchar_t p[PATHMAX];
+    char u[PATHMAX * 3], line[PATHMAX * 3 + 64];
+    HANDLE f;
+    DWORD wr;
+    _snwprintf(p, PATHMAX, L"%ls\\Mods\\code_mods.log", g_root);
+    f = CreateFileW(p, FILE_APPEND_DATA, FILE_SHARE_READ, NULL, OPEN_ALWAYS, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) return;
+    WideCharToMultiByte(CP_UTF8, 0, exe, -1, u, sizeof u, NULL, NULL);
+    _snprintf(line, sizeof line, "dry run: the launcher would start %s\r\n", u);
+    WriteFile(f, line, (DWORD)strlen(line), &wr, NULL);
+    CloseHandle(f);
+}
+
 static DWORD WINAPI worker(LPVOID arg)
 {
     const char *why = "ok";
+    static cm_result res;
+    int dry = dry_run();
+    int shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
     (void)arg;
     progress(5, L"Checking files...");
     ensure_dll(L"steamstub.dll");
@@ -193,15 +224,35 @@ static DWORD WINAPI worker(LPVOID arg)
     ensure_dll(L"OpenAL32.dll");
     ensure_dll(L"wrap_oal.dll");
     ensure_settings();
-    update_check(g_core, progress);      /* pull a newer build from GitHub if there is one */
+#ifndef FORGE_OFFLINE
+    if (!dry) update_check(g_core, progress);      /* pull a newer build from GitHub if there is one */
+#endif
     if (prepare_game(&why)) {
         wchar_t w[1024];
         MultiByteToWideChar(CP_UTF8, 0, why, -1, w, 1024);
-        MessageBoxW(g_win, w, L"New Star Soccer 5", MB_ICONERROR | MB_OK);
+        if (!dry) MessageBoxW(g_win, w, L"New Star Soccer 5", MB_ICONERROR | MB_OK);
         PostMessageW(g_win, WM_DONE, 1, 0);
         return 1;
     }
-    g_exit = run_game();
+
+    /* code mods: build if the set changed, else reuse; any problem means the core game */
+    codemods_prepare(g_root, g_core, shift ? CM_SHIFT_HELD : 0, progress, NULL, &res);
+    if (res.notice[0] && !dry) {
+        if (res.fresh) {
+            MessageBoxW(g_win, res.notice, L"New Star Soccer 5: code mods", MB_ICONWARNING | MB_OK);
+        } else {
+            progress(100, res.status == CM_OFF ? L"Starting without code mods (Shift held)."
+                        : res.status == CM_FAILED ? L"Code mods are off: see Mods\\code_mods.log"
+                        : L"Some code mods are left out: see Mods\\code_mods.log");
+            Sleep(2500);
+        }
+    }
+    if (dry) {
+        log_dry_run(res.exe);
+        PostMessageW(g_win, WM_DONE, 0, 0);
+        return 0;
+    }
+    g_exit = run_game(res.exe);
     PostMessageW(g_win, WM_DONE, g_exit, 0);
     return 0;
 }
@@ -268,8 +319,10 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
     g_bar = CreateWindowExW(0, PROGRESS_CLASSW, NULL, WS_CHILD | WS_VISIBLE,
                             18, 48, sw - 56, 22, g_win, NULL, inst, NULL);
     SendMessageW(g_bar, PBM_SETRANGE, 0, MAKELPARAM(0, 100));
-    ShowWindow(g_win, SW_SHOW);
-    UpdateWindow(g_win);
+    if (!dry_run()) {             /* tests run it with no window and no dialogs */
+        ShowWindow(g_win, SW_SHOW);
+        UpdateWindow(g_win);
+    }
 
     CreateThread(NULL, 0, worker, NULL, 0, NULL);
     while (GetMessageW(&msg, NULL, 0, 0)) {
