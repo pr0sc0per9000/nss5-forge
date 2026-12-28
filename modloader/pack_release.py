@@ -21,8 +21,7 @@ embedded files zeroed; the launcher refills them from the player's own NSS5.exe 
 update.ini goes to the GitHub release as it is. --page says where players get the new version
 (Nexus Mods or GitHub; default: the newest release on GitHub), --new what is new, in one line.
 
---core takes nss5_forge.exe.stripped and refill.bin from <dir> instead of a built exe. CI uses
-it, since it cannot build the game.
+--core takes nss5_forge.exe.stripped and refill.bin from <dir> instead of a built exe.
 
 --packs takes make_kit.py's output (modloader/kit/make_kit.py) and adds code-mod support:
 

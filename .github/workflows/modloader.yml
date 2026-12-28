@@ -1,11 +1,8 @@
-name: Mod loader zip
+name: Mod loader
 
-# Builds the loader for pull requests touching modloader/ and keeps the zip as an artifact.
-# It publishes nothing: players get the signed setup attached to the release.
-#
-# CI cannot build the game itself (it needs NSS5.exe). download_zip.py takes the game part from
-# the newest release. The compiler is the 32-bit MinGW the BlitzMax toolchain ships, the same one
-# modloader/build.py uses locally.
+# Checks that the loader builds, for pull requests touching modloader/. It publishes nothing:
+# players get the signed setup attached to the release. The compiler is the 32-bit MinGW the
+# BlitzMax toolchain ships, the same one modloader/build.py uses locally.
 
 on:
   pull_request:
@@ -23,7 +20,7 @@ concurrency:
 
 jobs:
   zip:
-    name: Build NSS5-Mod-Loader.zip
+    name: Build the loader
     runs-on: windows-latest
     defaults:
       run:
@@ -42,11 +39,4 @@ jobs:
           7z x -y -omingw mingw.7z > /dev/null
 
       - name: Build
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python modloader/download_zip.py "$RUNNER_TEMP/prev.zip" "$RUNNER_TEMP/NSS5-Mod-Loader" --gcc "$RUNNER_TEMP/mingw/mingw/bin/gcc.exe"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: NSS5-Mod-Loader
-          path: ${{ runner.temp }}/NSS5-Mod-Loader.zip
+        run: python modloader/build.py --gcc "$RUNNER_TEMP/mingw/mingw/bin/gcc.exe"

@@ -107,5 +107,4 @@ for the GitHub release (`--new`, `--page`); with `--packs` it adds the core sour
 writes the compiler kit zip. Needs the BlitzMax toolchain (see the main README) for the compiler.
 
 The download is the signed `NSS5-Mod-Loader-Setup.exe` attached to the newest release. Keep that
-name, the links use it. Attach `nss5_forge.exe.stripped` and `refill.bin` too: loaders up to
-v1.0.2-beta update their game from them.
+name, the links use it.

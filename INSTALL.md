@@ -4,9 +4,25 @@
 
 Needs New Star Soccer 5 on Steam, on Windows.
 
-1. Open NSS5-Mod-Loader-Setup. If a blue box shows up, click More info, then Run anyway.
+1. Open NSS5-Mod-Loader-Setup. If a blue box shows up, check that it's the real file (below), then click Run anyway.
 2. Click Install.
 3. Click Play.
+
+## Is it the real file?
+
+1. In the blue box, click More info.
+
+   ![More info](docs/images/install/blue-box-more-info.png)
+
+2. The publisher has to say exactly this: US, wa, Vancouver, Joseph Danilescu, Joseph Danilescu
+
+   ![Publisher](docs/images/install/blue-box-publisher.png)
+
+3. If it matches, click Run anyway.
+
+**ANYTHING ELSE IS A VIRUS. DO NOT RUN OTHER FILES THAT DO NOT HAVE THESE SECURITY FEATURES.**
+
+The SHA and the virus scan are on the [release page](https://github.com/pr0sc0per9000/nss5-forge/releases/latest).
 
 ## Can't find your game? Do this:
 
