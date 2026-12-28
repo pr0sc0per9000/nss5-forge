@@ -1,10 +1,10 @@
 # Installing the mod loader
 
-**[Download NSS5-Mod-Loader.zip](https://github.com/pr0sc0per9000/nss5-forge/raw/download/NSS5-Mod-Loader.zip)**
+**[Download NSS5-Mod-Loader-Setup.exe](https://github.com/pr0sc0per9000/nss5-forge/releases/latest/download/NSS5-Mod-Loader-Setup.exe)**
 
 Needs New Star Soccer 5 on Steam, on Windows.
 
-1. Open NSS5-Mod-Loader-Setup.
+1. Open NSS5-Mod-Loader-Setup. If a blue box shows up, click More info, then Run anyway.
 2. Click Install.
 3. Click Play.
 

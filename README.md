@@ -27,7 +27,7 @@ source code, in the same spirit as [re3](https://github.com/GTAmodding/re3) and
 Play the rebuilt game from Steam's Play button. Drop it into the game folder, nothing to
 build.
 
-**[Download NSS5-Mod-Loader.zip](https://github.com/pr0sc0per9000/nss5-forge/raw/download/NSS5-Mod-Loader.zip)** | **[Installation instructions](/INSTALL.md)**
+**[Download NSS5-Mod-Loader-Setup.exe](https://github.com/pr0sc0per9000/nss5-forge/releases/latest/download/NSS5-Mod-Loader-Setup.exe)** | **[Installation instructions](/INSTALL.md)**
 
 Also coming to these sites (both are pending approval and may not be public yet):
 

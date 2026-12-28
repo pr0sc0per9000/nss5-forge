@@ -11,7 +11,7 @@ is distributed.
 
 ## Install
 
-[Download NSS5-Mod-Loader.zip](https://github.com/pr0sc0per9000/nss5-forge/raw/download/NSS5-Mod-Loader.zip).
+[Download NSS5-Mod-Loader-Setup.exe](https://github.com/pr0sc0per9000/nss5-forge/releases/latest/download/NSS5-Mod-Loader-Setup.exe).
 Step by step with screenshots: [INSTALL.md](/INSTALL.md).
 
 1. Open NSS5-Mod-Loader-Setup.
@@ -106,7 +106,6 @@ the game folder; `installer/make_setup.py` makes the setup from it. It also writ
 for the GitHub release (`--new`, `--page`); with `--packs` it adds the core source pack and
 writes the compiler kit zip. Needs the BlitzMax toolchain (see the main README) for the compiler.
 
-The download zip lives on the `download` branch. On every release CI
-([`modloader.yml`](/.github/workflows/modloader.yml)) puts the signed `NSS5-Mod-Loader-TAG.zip`
-attached to it there, as it is. Attach `nss5_forge.exe.stripped` and `refill.bin` too: loaders up
-to v1.0.2-beta update their game from them.
+The download is the signed `NSS5-Mod-Loader-Setup.exe` attached to the newest release. Keep that
+name, the links use it. Attach `nss5_forge.exe.stripped` and `refill.bin` too: loaders up to
+v1.0.2-beta update their game from them.

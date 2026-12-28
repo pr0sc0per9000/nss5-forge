@@ -285,9 +285,9 @@ modded source in `Mods\core\build\nss5_forge_mods.bmx`.
    lays out the game folder's files (with `Mods\core\source` and `forge_build.exe`, 1.5 MB), and
    writes `update.ini` and `<out>-compiler-kit.zip` (15.4 MB).
 4. `python modloader/installer/make_setup.py <out> <setup exe> --version TAG`, then sign the setup.
-5. Attach the player zip as `NSS5-Mod-Loader-TAG.zip`, `update.ini`, `nss5_forge.exe.stripped` and
-   `refill.bin` to the GitHub release, not marked as a pre-release. CI puts that zip on the download branch as it is, so the
-   signature stays valid. The compiler kit is not in a release yet.
+5. Attach the signed setup as `NSS5-Mod-Loader-Setup.exe`, `update.ini`, `nss5_forge.exe.stripped`
+   and `refill.bin` to the GitHub release, not marked as a pre-release. The compiler kit is not in
+   a release yet.
 
 ## Risks
 
