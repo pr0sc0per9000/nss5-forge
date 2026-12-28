@@ -7,7 +7,8 @@ name: Discord
 #   release         pings @Update Pings in #announcements
 #
 # Both release kinds also go to #github-feed without a ping, and every release
-# post carries a Download link to the release page.
+# post carries a Download link to the release page. Pictures in the release text
+# follow below it, Discord does not show them inside the text.
 #
 # GitHub skips `prereleased` for a pre-release published from a draft, so a
 # pre-release posts on `published`. A full release posts on `released`, which
@@ -86,17 +87,21 @@ jobs:
             exit 1
           fi
           # Same post twice: with the role ping for #announcements, without it for #github-feed.
-          post='{
+          post='((.release.body // "") | gsub("\r"; "")) as $body | {
             username: "nss5-forge",
             avatar_url: "https://github.com/pr0sc0per9000.png",
             content: "\($ping)\($kind)\nDownload: <\(.release.html_url)>",
             allowed_mentions: (if $ping == "" then {parse: []} else {roles: [$role]} end),
-            embeds: [{
+            embeds: ([{
               title: (if (.release.name // "") == "" then .release.tag_name else .release.name end),
               url: .release.html_url,
               color: $color,
-              description: ((.release.body // "")[0:3500])
-            }]
+              description: ($body | gsub("\n+ *!\\[[^\\]]*\\]\\([^)]*\\)\n+"; "\n") | .[0:3500])
+            }] + [$body | scan("!\\[([^\\]]*)\\]\\(([^)]*)\\)") | {
+              title: .[0],
+              color: $color,
+              image: {url: .[1]}
+            }])[0:10]
           }'
           args=(--arg role "$role" --arg kind "$kind" --argjson color "$color")
           jq "${args[@]}" --arg ping "<@&$role> " "$post" "$GITHUB_EVENT_PATH" > announce.json

@@ -13,9 +13,11 @@ import io
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import zipfile
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MODLOADER = os.path.dirname(HERE)
@@ -65,13 +67,43 @@ def payload(folder, version):
         there = f.read().strip()
     if there != version:
         sys.exit("the folder is version %s, not %s" % (there, version))
-    out = io.BytesIO()
-    # not compressed: a virus scanner can look into every file. Packed, some took the setup for a trojan.
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as z:
-        # winmm.dll first: the setup takes it away first and puts it back last
-        for rel in sorted(files, key=lambda r: ("/" in r, r)):
-            z.write(files[rel], rel)
-    return out.getvalue(), len(files)
+    # winmm.dll first: the setup takes it away first and puts it back last
+    names = sorted(files, key=lambda r: ("/" in r, r))
+    return open_zip([(rel, open(files[rel], "rb").read()) for rel in names]), len(files)
+
+
+def open_deflate(data):
+    """An ordinary deflate stream that leaves everything readable and shrinks only empty space."""
+    out, at = b"", 0
+
+    def block(part, level):
+        c = zlib.compressobj(level, zlib.DEFLATED, -15)
+        return c.compress(part) + c.flush(zlib.Z_FULL_FLUSH) if part else b""
+
+    for gap in re.finditer(rb"\0{4096,}", data):
+        out += block(data[at:gap.start()], 0) + block(gap.group(), 9)
+        at = gap.end()
+    return out + block(data[at:], 0) + b"\x03\x00"
+
+
+def open_zip(files):
+    """A zip a virus scanner can look into: packed, or blown up by the empty space in
+    nss5_forge.exe.stripped, some took the setup for a trojan."""
+    out, index = b"", b""
+    for name, data in files:
+        raw, body = name.encode("ascii"), open_deflate(data)
+        # version 2.0, no flags, deflate, 1 Jan 2026
+        head = struct.pack("<HHHHHIIIHH", 20, 0, 8, 0, (46 << 9) | (1 << 5) | 1,
+                           zlib.crc32(data), len(body), len(data), len(raw), 0)
+        index += b"PK\x01\x02" + struct.pack("<H", 20) + head + struct.pack("<HHHII", 0, 0, 0, 0, len(out)) + raw
+        out += b"PK\x03\x04" + head + raw + body
+    end = struct.pack("<HHHHIIH", 0, 0, len(files), len(files), len(index), len(out), 0)
+    data = out + index + b"PK\x05\x06" + end
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        for name, there in files:
+            if z.read(name) != there:
+                sys.exit("packed wrong: " + name)
+    return data
 
 
 def file_info():
