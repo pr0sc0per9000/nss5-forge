@@ -162,6 +162,24 @@ static void ini_get(char *text, const char *key, char *out, int cap)
     free(lines);
 }
 
+void ma_ini_text(const char *text, const char *key, char *out, int cap)
+{
+    char *copy = malloc(strlen(text) + 1);
+    out[0] = 0;
+    if (!copy) return;
+    strcpy(copy, text);
+    ini_get(copy, key, out, cap);
+    free(copy);
+}
+
+void ma_ini_value(const wchar_t *path, const char *key, char *out, int cap)
+{
+    char *text = read_all(path, NULL);
+    out[0] = 0;
+    if (text) ini_get(text, key, out, cap);
+    free(text);
+}
+
 static void read_ini(ma_mod *m)
 {
     wchar_t p[MA_PATH];
@@ -402,6 +420,7 @@ static void block_doubles(ma_set *set, const wchar_t *modsdir)
         for (k = 0; k < set->npacks; k++) if (!_wcsicmp(set->pack[k].name, m->name)) break;
         if (k == set->npacks && has_files(p)) {
             m->blocked = 1;
+            m->because = MA_TWICE;
             _snprintf(m->why, MA_WHY - 1, "there are two: Mods\\%s is used, the one in the pack %s is not. Remove one",
                       m->nameu, set->pack[m->pack].nameu);
             continue;
@@ -411,6 +430,7 @@ static void block_doubles(ma_set *set, const wchar_t *modsdir)
             _snwprintf(q, MA_PATH, L"%ls\\%ls\\%ls", modsdir, set->pack[k].name, m->name);
             if (!has_files(q)) continue;
             m->blocked = 1;
+            m->because = MA_TWICE;
             _snprintf(m->why, MA_WHY - 1, "there are two: the one in the pack %s is used, the one in the pack %s is not. Remove one",
                       set->pack[k].nameu, set->pack[m->pack].nameu);
             break;
@@ -506,10 +526,15 @@ static int find_mod(const ma_set *set, const char *name, int len)
     return r;
 }
 
-static void skip(ma_mod *m, const char *fmt, ...)
+static const char *title(const ma_mod *m) { return m->title[0] ? m->title : m->nameu; }
+
+static void skip(ma_mod *m, int because, const char *other, const char *fmt, ...)
 {
     va_list ap;
     m->state = MA_SKIPPED;
+    m->because = because;
+    _snprintf(m->other, sizeof m->other - 1, "%s", other);
+    m->other[sizeof m->other - 1] = 0;
     va_start(ap, fmt);
     _vsnprintf(m->why, MA_WHY - 1, fmt, ap);
     m->why[MA_WHY - 1] = 0;
@@ -536,7 +561,7 @@ static int visit(ma_set *set, int i, int *st, int *stack, int depth)
             strncat(chain, " -> ", MA_WHY - strlen(chain) - 1);
         }
         strncat(chain, m->nameu, MA_WHY - strlen(chain) - 1);
-        skip(m, "mods require each other in a loop: %s", chain);
+        skip(m, MA_BROKEN, "", "mods require each other in a loop: %s", chain);
         st[i] = V_SKIP;
         return V_SKIP;
     }
@@ -555,21 +580,24 @@ static int visit(ma_set *set, int i, int *st, int *stack, int depth)
         if (!len) continue;
         r = find_mod(set, b, len);
         if (r < 0) {
-            skip(m, "needs the mod %.*s, which is not in the Mods folder", len, b);
+            char name[128];
+            _snprintf(name, sizeof name - 1, "%.*s", len, b);
+            name[sizeof name - 1] = 0;
+            skip(m, MA_NEEDS_MISSING, name, "needs the mod %.*s, which is not in the Mods folder", len, b);
             break;
         }
         if (!set->mod[r].enabled) {
             int k = set->mod[r].pack;
             if (k >= 0 && !set->pack[k].enabled)
-                skip(m, "needs the mod %s, which is in the pack %s, turned off in Mods\\load_order.txt",
+                skip(m, MA_NEEDS_OFF, title(&set->mod[r]), "needs the mod %s, which is in the pack %s, turned off in Mods\\load_order.txt",
                      set->mod[r].nameu, set->pack[k].nameu);
             else
-                skip(m, "needs the mod %s, which is turned off in Mods\\load_order.txt", set->mod[r].nameu);
+                skip(m, MA_NEEDS_OFF, title(&set->mod[r]), "needs the mod %s, which is turned off in Mods\\load_order.txt", set->mod[r].nameu);
             break;
         }
         if (visit(set, r, st, stack, depth + 1) != V_OK) {
             if (m->state != MA_SKIPPED)
-                skip(m, "needs the mod %s, which was left out (%s)", set->mod[r].nameu, set->mod[r].why);
+                skip(m, MA_NEEDS_BROKEN, title(&set->mod[r]), "needs the mod %s, which was left out (%s)", set->mod[r].nameu, set->mod[r].why);
             break;
         }
     }
@@ -585,7 +613,7 @@ void ma_resolve(ma_set *set)
     set->norder = 0;
     for (i = 0; i < set->n; i++) {
         set->mod[i].state = MA_PENDING;
-        if (!set->mod[i].blocked) set->mod[i].why[0] = 0;
+        if (!set->mod[i].blocked) { set->mod[i].why[0] = 0; set->mod[i].because = MA_BROKEN; }
     }
     for (i = 0; i < set->n; i++)
         if (set->mod[i].enabled) visit(set, i, st, stack, 0);
@@ -1072,7 +1100,7 @@ int ma_apply_all(ma_src *src, ma_set *set)
             if (!len) continue;
             r = find_mod(set, b, len);
             if (r >= 0 && set->mod[r].state != MA_APPLIED) {
-                skip(m, "needs the mod %s, which was left out (%s)", set->mod[r].nameu, set->mod[r].why);
+                skip(m, MA_NEEDS_BROKEN, title(&set->mod[r]), "needs the mod %s, which was left out (%s)", set->mod[r].nameu, set->mod[r].why);
                 ok = 0;
             }
         }

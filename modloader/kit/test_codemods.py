@@ -552,7 +552,7 @@ def scenarios(game, only=None):
     broken_anchor_mod(game)
     run("broken anchor next to good mods: that mod left out, the rest built", "built",
         ["broken-anchor: LEFT OUT", "anchor 'TLocale.SetUpKeyStringsThatDoNotExist()' found 0 times",
-         "These code mods were left out", "with forge-lib, modpack, forge-autotest, solo-mod"])
+         "These mods don't work right now", "with forge-lib, modpack, forge-autotest, solo-mod"])
     for m in ("forge-lib", "modpack", "forge-autotest", "solo-mod"):
         drop_mod(game, m)
     run("broken anchor alone: falls back to the core exe with the reason", "failed",

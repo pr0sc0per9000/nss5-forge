@@ -24,6 +24,9 @@
 
 enum { MA_PENDING, MA_APPLIED, MA_SKIPPED };
 
+/* Why a mod is left out, for the player (ma_mod.why is for the log). `other` is the mod it needs. */
+enum { MA_BROKEN, MA_NEEDS_MISSING, MA_NEEDS_OFF, MA_NEEDS_BROKEN, MA_TWICE };
+
 typedef struct {
     wchar_t name[128];          /* folder name */
     char nameu[384];
@@ -47,6 +50,8 @@ typedef struct {
                                    says why */
     int state;
     char why[MA_WHY];           /* why it was left out */
+    int because;                /* the same as MA_BROKEN ... */
+    char other[128];
 } ma_mod;
 
 typedef struct {
@@ -68,6 +73,10 @@ void ma_set_log(ma_log_fn fn);
    name is already taken (by a folder in Mods, else by an earlier pack that is on) is blocked.
    Returns the count. scripts/mod_folders.py has the same rules. */
 int ma_scan(ma_set *set, const wchar_t *modsdir);
+
+/* One value of a mod.ini or pack.ini ("key=value" lines), empty when it is not there. */
+void ma_ini_value(const wchar_t *path, const char *key, char *out, int cap);
+void ma_ini_text(const char *text, const char *key, char *out, int cap);
 
 /* Mix everything that decides the build into `s`: each mod's name, on/off, its pack, and the
    path and sha256 of every file the build reads from it. Without packs this is what it was

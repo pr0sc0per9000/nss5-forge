@@ -2,17 +2,24 @@
  *
  * On the player's first click of Play it builds our game from the shipped stripped exe and
  * their own NSS5.exe (no toolchain, about a second), copies the Steam and audio DLLs it needs
- * next to itself, and writes a settings file. When code mods sit in Mods it then builds the
- * game with them (codemods.c; only when the set changed), or falls back to the core game and
- * says why. A small progress window shows what it is doing and closes the moment the game
- * window appears. Then it waits for the game and exits with the game's code, so the anchor
- * and Steam see the session end.
+ * next to itself, and writes a settings file. It puts in the zips a player dropped into Mods
+ * (drop.c). When code mods sit in Mods it then builds the game with them (codemods.c; only when
+ * the set changed), or falls back to the core game and says why. A small progress window shows
+ * what it is doing and closes the moment the game window appears.
+ *
+ * It stays while the game runs and is the other half of the game's Mods menu (mods_state.c): it
+ * looks for newer versions in the background (check.c), and when the game has ended it turns
+ * mods on or off as the player asked and starts the game again if he asked for that. Otherwise
+ * it exits with the game's code, so the anchor and Steam see the session end.
+ *
+ * Whatever fails, a game starts: the one with the mods, else the core game, else an older core
+ * game that is still there.
  *
  * Holding Shift while the game starts skips code mods for that session.
- * NSS5_FORGE_DRYRUN=1 in the environment (tests): no update check, no dialogs, no game; the
+ * NSS5_FORGE_DRYRUN=1 in the environment (tests): no zips, no check, no dialogs, no game; the
  * exe it would start is written to the end of Mods\code_mods.log.
  *
- * GUI subsystem: no console. Build with -mwindows. (GitHub auto-update is added in update.c.)
+ * GUI subsystem: no console. Build with -mwindows.
  */
 #define _WIN32_WINNT 0x0501
 #define _WIN32_IE 0x0400
@@ -21,13 +28,17 @@
 #include <commctrl.h>
 #include <stdio.h>
 #include "forge_core.h"
+#include "check.h"
 #include "codemods.h"
-#include "update.h"
+#include "drop.h"
+#include "mods_state.h"
+#include "texts.h"
 
 #define PATHMAX 1024
 #define WM_PROGRESS (WM_APP + 1)   /* wParam = percent, lParam = (wchar_t*) status (owned) */
 #define WM_HIDEUI   (WM_APP + 2)
 #define WM_DONE     (WM_APP + 3)   /* wParam = exit code */
+#define WM_SHOWUI   (WM_APP + 4)   /* the game starts again */
 
 static HWND g_win, g_bar, g_text;
 static HANDLE g_heap;
@@ -128,7 +139,7 @@ static int prepare_game(const char **why)
         return 0;                                   /* already built and current */
     }
 
-    progress(30, L"Preparing New Star Soccer 5 (first run)...");
+    progress(30, T_FIRST);
     sbuf = slurp(stripped, &slen);
     nbuf = slurp(nss5, &nlen);
     if (!sbuf || !nbuf) {
@@ -136,10 +147,10 @@ static int prepare_game(const char **why)
                     : "cannot read your NSS5.exe next to the loader";
         return 1;
     }
-    progress(60, L"Preparing New Star Soccer 5 (first run)...");
+    progress(60, T_FIRST);
     rc = forge_refill(sbuf, slen, nbuf, nlen, mbuf, mlen, why);
     if (rc) return 1;
-    progress(85, L"Saving...");
+    progress(85, T_FIRST);
     _snwprintf(tmp, PATHMAX, L"%ls\\nss5_forge.exe.new", g_core);
     if (!dump(tmp, sbuf, slen)) { *why = "cannot write the game exe"; return 1; }
     DeleteFileW(gameexe);
@@ -150,43 +161,55 @@ static int prepare_game(const char **why)
 
 /* ---------------------------------------------------------------- run the game */
 
-static int has_window(DWORD pid)
+static HWND window_of(DWORD pid)
 {
     HWND h = NULL;
     while ((h = FindWindowExW(NULL, h, NULL, NULL)) != NULL) {
         DWORD p = 0;
         GetWindowThreadProcessId(h, &p);
-        if (p == pid && IsWindowVisible(h)) return 1;
+        if (p == pid && IsWindowVisible(h)) return h;
     }
-    return 0;
+    return NULL;
 }
 
-static DWORD run_game(const wchar_t *gameexe)
+/* Start the game and stay until it ends. Returns 0 when it cannot be started; *showed says
+   whether it got as far as a window. */
+static int run_game(const wchar_t *gameexe, int again, int check, DWORD *code, int *showed)
 {
     wchar_t cmd[PATHMAX];
     STARTUPINFOW si;
     PROCESS_INFORMATION pi;
-    DWORD code = 0;
+    HWND h = NULL;
     int i;
 
     _snwprintf(cmd, PATHMAX, L"\"%ls\"", gameexe);
     ZeroMemory(&si, sizeof si);
     si.cb = sizeof si;
-    progress(100, L"Starting...");
-    if (!CreateProcessW(gameexe, cmd, NULL, NULL, FALSE, 0, NULL, g_root, &si, &pi))
-        return (DWORD)-1;
+    progress(100, T_STARTING);
+    if (!CreateProcessW(gameexe, cmd, NULL, NULL, FALSE, 0, NULL, g_root, &si, &pi)) return 0;
+    if (again) AllowSetForegroundWindow(pi.dwProcessId);
     /* close the progress window the moment the game puts up its own window */
     for (i = 0; i < 1200; i++) {
         if (WaitForSingleObject(pi.hProcess, 0) == WAIT_OBJECT_0) break;
-        if (has_window(pi.dwProcessId)) break;
+        if ((h = window_of(pi.dwProcessId)) != NULL) break;
         Sleep(50);
     }
+    *showed = h != NULL || i == 1200;
+    if (*showed) dz_confirm();
+    if (again && h) SetForegroundWindow(h);
     PostMessageW(g_win, WM_HIDEUI, 0, 0);
-    WaitForSingleObject(pi.hProcess, INFINITE);
-    GetExitCodeProcess(pi.hProcess, &code);
+    /* from here on the game's Mods menu may ask for things */
+    for (i = 0; WaitForSingleObject(pi.hProcess, 500) != WAIT_OBJECT_0; i++) {
+        if (i & 1) continue;
+        ms_set_zips(dz_count(g_root));
+        if (ms_take_check()) check = 1;
+        uc_tick(check);
+        check = 0;
+    }
+    GetExitCodeProcess(pi.hProcess, code);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
-    return code;
+    return 1;
 }
 
 static int dry_run(void)
@@ -195,65 +218,133 @@ static int dry_run(void)
     return GetEnvironmentVariableW(L"NSS5_FORGE_DRYRUN", v, 8) && v[0] == '1';
 }
 
-/* tests: record the decision instead of starting the game */
-static void log_dry_run(const wchar_t *exe)
+/* No windows and no questions: tests. A -DFORGE_TEST build (kit/test_updates.py) does start the
+   game, a stand-in for it. */
+static int quiet(void)
+{
+#ifdef FORGE_TEST
+    return 1;
+#else
+    return dry_run();
+#endif
+}
+
+static void say(const wchar_t *text)
+{
+#ifdef FORGE_TEST
+    wchar_t p[PATHMAX];
+    FILE *f;
+    _snwprintf(p, PATHMAX, L"%ls\\said.txt", g_core);
+    if (text[0] && (f = _wfopen(p, L"ab")) != NULL) { fprintf(f, "%ls\n", text); fclose(f); }
+#endif
+    if (text[0] && !quiet()) MessageBoxW(g_win, text, T_TITLE, MB_OK | MB_SETFOREGROUND);
+}
+
+static void say_utf8(const char *text)
+{
+    wchar_t w[1024];
+    MultiByteToWideChar(CP_UTF8, 0, text, -1, w, 1024);
+    say(w);
+}
+
+/* One line at the end of Mods\code_mods.log. */
+static void log_more(const char *what, const wchar_t *name)
 {
     wchar_t p[PATHMAX];
-    char u[PATHMAX * 3], line[PATHMAX * 3 + 64];
+    char u[PATHMAX * 3], line[PATHMAX * 3 + 300];
     HANDLE f;
     DWORD wr;
     _snwprintf(p, PATHMAX, L"%ls\\Mods\\code_mods.log", g_root);
     f = CreateFileW(p, FILE_APPEND_DATA, FILE_SHARE_READ, NULL, OPEN_ALWAYS, 0, NULL);
     if (f == INVALID_HANDLE_VALUE) return;
-    WideCharToMultiByte(CP_UTF8, 0, exe, -1, u, sizeof u, NULL, NULL);
-    _snprintf(line, sizeof line, "dry run: the launcher would start %s\r\n", u);
+    WideCharToMultiByte(CP_UTF8, 0, name, -1, u, sizeof u, NULL, NULL);
+    _snprintf(line, sizeof line, "%s%s\r\n", what, u);
     WriteFile(f, line, (DWORD)strlen(line), &wr, NULL);
     CloseHandle(f);
 }
 
-static DWORD WINAPI worker(LPVOID arg)
+/* Build with the player's mods. A mod that was just put in and does not work goes out again. */
+static void build_mods(cm_result *res)
 {
-    const char *why = "ok";
-    static cm_result res;
-    int dry = dry_run();
     int shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
-    (void)arg;
-    progress(5, L"Checking files...");
+    do codemods_prepare(g_root, g_core, shift ? CM_SHIFT_HELD : 0, progress, NULL, res);
+    while (!dry_run() && dz_verify(res));
+}
+
+/* One start of the game, from the files to its end. Returns 1 when it is to start again. */
+static int one_game(int again, int check, DWORD *code, ms_orders *next)
+{
+    static cm_result res;
+    static wchar_t msg[4000];
+    wchar_t core_exe[PATHMAX];
+    const char *why = NULL;
+    int dry = dry_run(), showed = 0;
+
+    memset(next, 0, sizeof *next);
+    progress(5, T_READY);
     ensure_dll(L"steamstub.dll");
     ensure_dll(L"steam_api.dll");
     ensure_dll(L"OpenAL32.dll");
     ensure_dll(L"wrap_oal.dll");
     ensure_settings();
-#ifndef FORGE_OFFLINE
-    if (!dry) update_check(g_core, progress);      /* pull a newer build from GitHub if there is one */
-#endif
-    if (prepare_game(&why)) {
-        wchar_t w[1024];
-        MultiByteToWideChar(CP_UTF8, 0, why, -1, w, 1024);
-        if (!dry) MessageBoxW(g_win, w, L"New Star Soccer 5", MB_ICONERROR | MB_OK);
-        PostMessageW(g_win, WM_DONE, 1, 0);
-        return 1;
-    }
-
-    /* code mods: build if the set changed, else reuse; any problem means the core game */
-    codemods_prepare(g_root, g_core, shift ? CM_SHIFT_HELD : 0, progress, NULL, &res);
-    if (res.notice[0] && !dry) {
-        if (res.fresh) {
-            MessageBoxW(g_win, res.notice, L"New Star Soccer 5: code mods", MB_ICONWARNING | MB_OK);
-        } else {
-            progress(100, res.status == CM_OFF ? L"Starting without code mods (Shift held)."
-                        : res.status == CM_FAILED ? L"Code mods are off: see Mods\\code_mods.log"
-                        : L"Some code mods are left out: see Mods\\code_mods.log");
-            Sleep(2500);
-        }
-    }
-    if (dry) {
-        log_dry_run(res.exe);
-        PostMessageW(g_win, WM_DONE, 0, 0);
+    if (!dry) dz_start(g_root, g_core, progress);
+    _snwprintf(core_exe, PATHMAX, L"%ls\\nss5_forge.exe", g_core);
+    if (!prepare_game(&why)) why = NULL;
+    else if (!exists(core_exe)) {
+        log_more("FAILED: ", L"");
+        log_more(why, L"");
+        say_utf8(T_LOADER_BROKEN);
+        *code = 1;
         return 0;
     }
-    g_exit = run_game(res.exe);
-    PostMessageW(g_win, WM_DONE, g_exit, 0);
+
+    for (;;) {
+        build_mods(&res);
+        if (why) log_more("the game could not be made anew, starting the one that is there: ", L"");
+        if (why) log_more(why, L"");
+        if (!dry) dz_settle();
+        dz_message(msg, 4000);
+        say(msg);
+        if (res.notice[0]) {
+            if (res.fresh) say(res.notice);
+            else if (!quiet()) {
+                progress(100, res.status == CM_OFF || res.status == CM_FAILED ? T_NO_MODS : T_SOME_OFF);
+                Sleep(2500);
+            }
+        }
+        ms_scan(&res, dz_state);
+        if (!dry) ms_set_zips(dz_count(g_root));
+        ms_write();
+        if (dry) { log_more("dry run: the launcher would start ", res.exe); *code = 0; return 0; }
+        /* a virus scanner may have taken the built game away: the core game then */
+        if (!run_game(res.exe, again, check, code, &showed)
+            && (!wcscmp(res.exe, core_exe) || !run_game(core_exe, again, check, code, &showed))) {
+            say_utf8(T_LOADER_BROKEN);
+            *code = 1;
+            return 0;
+        }
+        if (showed || !dz_never_showed()) break;
+        PostMessageW(g_win, WM_SHOWUI, 0, 0);
+    }
+    (void)uc_stop();
+    ms_carry_out(next);
+    return next->restart;
+}
+
+static DWORD WINAPI worker(LPVOID arg)
+{
+    ms_orders orders;
+    DWORD code = 0;
+    int again = 0;
+    (void)arg;
+    ms_init(g_root, g_core);
+    uc_init(g_core);
+    ms_carry_out(&orders);              /* left over when the computer was switched off */
+    while (one_game(again, orders.check, &code, &orders)) {
+        again = 1;
+        PostMessageW(g_win, WM_SHOWUI, 0, 0);
+    }
+    PostMessageW(g_win, WM_DONE, code, 0);
     return 0;
 }
 
@@ -268,6 +359,18 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
         return 0;
     case WM_HIDEUI:
         ShowWindow(h, SW_HIDE);
+        return 0;
+    case WM_SHOWUI:
+        if (!quiet()) {
+            /* The game has just closed and Windows gave the front to something else. Take it
+               back, or the game that starts now opens behind other windows. */
+            HWND front = GetForegroundWindow();
+            DWORD other = front ? GetWindowThreadProcessId(front, NULL) : 0, me = GetCurrentThreadId();
+            ShowWindow(h, SW_SHOW);
+            if (other && other != me) AttachThreadInput(me, other, TRUE);
+            SetForegroundWindow(h);
+            if (other && other != me) AttachThreadInput(me, other, FALSE);
+        }
         return 0;
     case WM_DONE:
         g_exit = (DWORD)w;
@@ -312,14 +415,14 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &wr, 0);
     sx = (wr.right - wr.left - sw) / 2;
     sy = (wr.bottom - wr.top - sh) / 2;
-    g_win = CreateWindowExW(WS_EX_TOPMOST, L"NSS5Launcher", L"New Star Soccer 5",
+    g_win = CreateWindowExW(WS_EX_TOPMOST, L"NSS5Launcher", T_TITLE,
                             WS_POPUP | WS_CAPTION, sx, sy, sw, sh, NULL, NULL, inst, NULL);
-    g_text = CreateWindowExW(0, L"STATIC", L"Starting...", WS_CHILD | WS_VISIBLE,
+    g_text = CreateWindowExW(0, L"STATIC", T_READY, WS_CHILD | WS_VISIBLE,
                              18, 18, sw - 40, 20, g_win, NULL, inst, NULL);
     g_bar = CreateWindowExW(0, PROGRESS_CLASSW, NULL, WS_CHILD | WS_VISIBLE,
                             18, 48, sw - 56, 22, g_win, NULL, inst, NULL);
     SendMessageW(g_bar, PBM_SETRANGE, 0, MAKELPARAM(0, 100));
-    if (!dry_run()) {             /* tests run it with no window and no dialogs */
+    if (!quiet()) {               /* tests run it with no window and no dialogs */
         ShowWindow(g_win, SW_SHOW);
         UpdateWindow(g_win);
     }
@@ -329,5 +432,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
+    /* a check that hangs in the network must not keep Steam waiting for us to end */
+    if (!uc_stop()) TerminateProcess(GetCurrentProcess(), g_exit);
     return (int)g_exit;
 }

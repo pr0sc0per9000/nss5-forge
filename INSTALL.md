@@ -4,32 +4,29 @@
 
 Needs New Star Soccer 5 on Steam, on Windows.
 
-1. [Download](https://github.com/pr0sc0per9000/nss5-forge/raw/download/NSS5-Mod-Loader.zip) and extract the zip file.
+1. Open NSS5-Mod-Loader-Setup.
+2. Click Install.
+3. Click Play.
 
-   ![Extract all](docs/images/install/1-extract-all.png)
+## Can't find your game? Do this:
 
-   ![Extract](docs/images/install/1-extract.png)
-
-2. Open the new folder and copy the files.
-
-   ![Copy the files](docs/images/install/2-copy.png)
-
-3. Navigate to the "New Star Soccer 5" Steam folder by going to your Steam library right
-   clicking the game, **Manage**, then **Browse local files**.
+1. Open Steam.
+2. Click LIBRARY.
+3. Find New Star Soccer 5 on the left.
+4. Right click on it.
+5. Click Manage.
+6. Click Browse local files (a folder will pop up)
 
    ![Manage, Browse local files](docs/images/install/3-browse-local-files.png)
 
-   (If it's not there, you can search for it and do the same).
+7. Drag NSS5-Mod-Loader-Setup into that folder.
+8. Double click it there.
+9. Click Install. Done!
 
-   ![Search the library](docs/images/install/3-search-library.png)
+## Mods
 
-4. You should now be in the "New Star Soccer 5" folder. Right click anywhere that isn't a
-   file and click **Paste**.
+To add or update a mod, put its zip in the Mods folder, then restart the game.
 
-   ![Paste](docs/images/install/4-paste.png)
+To update the mod loader, open the new NSS5-Mod-Loader-Setup and click Install.
 
-5. Now just click play. To update later, download the new zip and paste it over the old files.
-
-   ![Main menu](docs/images/install/main-menu.webp)
-
-To uninstall, delete `winmm.dll` and the `Mods` folder from the game folder.
+To remove it, open NSS5-Mod-Loader-Setup and click Remove, your mods stay.

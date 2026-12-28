@@ -52,6 +52,7 @@
 		TScreen_Language.CreateScreen()
 		TScreen_MainMenu.CreateScreen()
 		TScreen_Options.CreateScreen()
+		ModsMenuCreateScreen()   ' MOD LOADER: the Mods screen
 		TScreen_Controls.CreateScreen()
 		TScreen_NewPlayer.CreateScreen()
 		TScreen.DoProgressBar(60.0, GetText("Loading"), "00FF00", 0)

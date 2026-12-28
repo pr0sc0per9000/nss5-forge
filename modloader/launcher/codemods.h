@@ -25,8 +25,21 @@ enum {
     CM_FAILED       /* could not build: the core exe, notice says why */
 };
 
+/* A mod that is not in the build. In plain words, for the game's Mods menu; the technical
+   reason is in Mods\code_mods.log. */
+typedef struct {
+    char item[384];             /* the folder in Mods: the mod itself or its pack; "*": all of them */
+    char name[384], title[128]; /* the mod's folder and its name */
+    char why[300];
+} cm_left;
+#define CM_MAXLEFT 64
+
 typedef struct {
     int status;
+    int no_build;               /* CM_FAILED because this loader cannot build at all (a part is
+                                   missing, the folder does not suit the compiler): no mod's fault */
+    cm_left left[CM_MAXLEFT];
+    int nleft;
     wchar_t exe[1024];          /* the exe to start */
     int fresh;                  /* the notice is new this boot: worth a dialog */
     wchar_t notice[4096];       /* for the player; empty when there is nothing to say */
@@ -39,6 +52,9 @@ typedef struct {
 /* root: the game folder. core: root\Mods\core. */
 void codemods_prepare(const wchar_t *root, const wchar_t *core, int flags,
                       cm_progress_fn progress, cm_print_fn echo, cm_result *res);
+
+/* Read what the last build left out (Mods\core\build\left_out.txt). Returns how many. */
+int codemods_read_left(const wchar_t *file, cm_left *left, int cap);
 
 /* Apply the code mods found in `modsdir` to `core_bmx` and write `out_bmx`, nothing else
    (no kit, no compile): for checking the C builder against scripts/build_mods.py. Returns

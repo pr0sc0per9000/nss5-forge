@@ -5,7 +5,7 @@
  *   source\              the core source pack (nss5_assembled.bmx, units, extern\, core.id)
  *   kit\                 the compiler kit (bin\bmk.exe, bcc, fasm, mod\, mingw\, kit.id)
  *   build\               work folder: a copy of source\, Inc\ (assets out of NSS5.exe),
- *                        nss5_forge_mods.bmx, compile.log, state.txt, notice.txt
+ *                        nss5_forge_mods.bmx, compile.log, state.txt, notice.txt, left_out.txt
  *   nss5_forge_mods.exe  the last good code-mod build
  */
 #define _WIN32_WINNT 0x0600
@@ -18,13 +18,14 @@
 #include "codemods.h"
 #include "modapply.h"
 #include "forge_core.h"
+#include "texts.h"
 
 #ifndef JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE          /* missing from the old MinGW headers */
 #define JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE 0x2000
 #endif
 
 #define P 1024
-#define BUILDER_ID "nss5-forge code mods 1"
+#define BUILDER_ID "nss5-forge code mods 2"
 #define MAIN_BMX L"nss5_assembled.bmx"
 #define OUT_NAME L"nss5_forge_mods"
 #define MAX_RETRIES 3                       /* builds after leaving out a mod that does not compile */
@@ -32,7 +33,10 @@
 
 typedef struct {
     wchar_t root[P], core[P], mods[P], kit[P], source[P], build[P];
-    char notice[6000];
+    char notice[6000];          /* for the player */
+    char reasons[6000];         /* the same for the log, with what exactly went wrong */
+    cm_left left[CM_MAXLEFT];
+    int nleft;
     cm_progress_fn progress;
 } ctx_t;
 
@@ -62,14 +66,27 @@ static void logf_(const char *fmt, ...)
     log_line(buf);
 }
 
+static void append(char *to, size_t cap, const char *fmt, va_list ap)
+{
+    size_t n = strlen(to);
+    if (n >= cap - 2) return;
+    _vsnprintf(to + n, cap - n - 1, fmt, ap);
+    to[cap - 1] = 0;
+}
+
 static void note(ctx_t *c, const char *fmt, ...)
 {
-    size_t n = strlen(c->notice);
     va_list ap;
-    if (n >= sizeof c->notice - 2) return;
     va_start(ap, fmt);
-    _vsnprintf(c->notice + n, sizeof c->notice - n - 1, fmt, ap);
-    c->notice[sizeof c->notice - 1] = 0;
+    append(c->notice, sizeof c->notice, fmt, ap);
+    va_end(ap);
+}
+
+static void reason(ctx_t *c, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    append(c->reasons, sizeof c->reasons, fmt, ap);
     va_end(ap);
 }
 
@@ -215,6 +232,74 @@ static int ascii_path(const wchar_t *in, wchar_t *out)
     return path_ok(out);
 }
 
+/* ---------------------------------------------------------------- what is left out */
+
+static void add_left(ctx_t *c, const char *item, const char *name, const char *title, const char *why)
+{
+    cm_left *l;
+    char *p;
+    if (c->nleft == CM_MAXLEFT) return;
+    l = &c->left[c->nleft++];
+    _snprintf(l->item, sizeof l->item - 1, "%s", item);
+    _snprintf(l->name, sizeof l->name - 1, "%s", name);
+    _snprintf(l->title, sizeof l->title - 1, "%s", title[0] ? title : name);
+    _snprintf(l->why, sizeof l->why - 1, "%s", why);
+    for (p = l->title; *p; p++) if (*p == '\t') *p = ' ';
+    for (p = l->why; *p; p++) if (*p == '\t') *p = ' ';
+}
+
+/* Why a mod is left out, in words for the player. */
+static const char *plain_why(const ma_mod *m, char *buf, int cap)
+{
+    static const char *const T[] = { T_WHY_BROKEN, T_WHY_MISSING, T_WHY_OFF, T_WHY_OTHER, T_WHY_TWICE };
+    _snprintf(buf, cap - 1, T[m->because], m->other);
+    buf[cap - 1] = 0;
+    return buf;
+}
+
+int codemods_read_left(const wchar_t *file, cm_left *left, int cap)
+{
+    size_t len;
+    char *t = NULL, *line, *next;
+    int n = 0;
+    HANDLE f = CreateFileW(file, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    DWORD got = 0;
+    if (f == INVALID_HANDLE_VALUE) return 0;
+    len = GetFileSize(f, NULL);
+    if (len < 1 << 20 && (t = calloc(1, len + 1)) != NULL) ReadFile(f, t, (DWORD)len, &got, NULL);
+    CloseHandle(f);
+    for (line = t; line && *line && n < cap; line = next) {
+        char *col[4];
+        int k;
+        next = strchr(line, '\n');
+        if (next) *next++ = 0;
+        if (strchr(line, '\r')) *strchr(line, '\r') = 0;
+        for (k = 0; k < 4 && line; k++) { col[k] = line; line = strchr(line, '\t'); if (line) *line++ = 0; }
+        if (k < 4) continue;
+        memset(&left[n], 0, sizeof left[n]);
+        _snprintf(left[n].item, sizeof left[n].item - 1, "%s", col[0]);
+        _snprintf(left[n].name, sizeof left[n].name - 1, "%s", col[1]);
+        _snprintf(left[n].title, sizeof left[n].title - 1, "%s", col[2]);
+        _snprintf(left[n].why, sizeof left[n].why - 1, "%s", col[3]);
+        n++;
+    }
+    free(t);
+    return n;
+}
+
+static void write_left(ctx_t *c)
+{
+    wchar_t p[P];
+    char *b = malloc(c->nleft * sizeof(cm_left) + 16);
+    int i, n = 0;
+    if (!b) return;
+    for (i = 0; i < c->nleft; i++)
+        n += sprintf(b + n, "%s\t%s\t%s\t%s\r\n", c->left[i].item, c->left[i].name, c->left[i].title, c->left[i].why);
+    _snwprintf(p, P, L"%ls\\left_out.txt", c->build);
+    write_bytes(p, b, n);
+    free(b);
+}
+
 /* ---------------------------------------------------------------- state */
 
 typedef struct { char fp[80], result[16]; } state_t;
@@ -246,6 +331,9 @@ static void write_state(ctx_t *c, const char *fp, const char *result, const char
     write_bytes(p, buf, strlen(buf));
     _snwprintf(p, P, L"%ls\\notice.txt", c->build);
     write_bytes(p, c->notice, strlen(c->notice));
+    _snwprintf(p, P, L"%ls\\reasons.txt", c->build);
+    write_bytes(p, c->reasons, strlen(c->reasons));
+    write_left(c);
 }
 
 /* ---------------------------------------------------------------- build steps */
@@ -428,11 +516,7 @@ static int run_bmk(ctx_t *c, char **out)
                 const char *line = buf + line0;
                 if (buf[scanned] != '\n') continue;
                 if (!strncmp(line, "Compiling:", 10) || !strncmp(line, "Linking:", 8)) {
-                    wchar_t w[256];
-                    int k = 0;
-                    while (line + k < buf + scanned && line[k] != '\r' && k < 255) { w[k] = (unsigned char)line[k]; k++; }
-                    w[k] = 0;
-                    progress(c, line[0] == 'L' ? 85 : 55, L"Building your code mods: %ls", w);
+                    progress(c, line[0] == 'L' ? 85 : 55, T_MODS);
                 }
                 line0 = scanned + 1;
             }
@@ -519,21 +603,37 @@ static void list_mods(const ma_set *set, int state, char *out, int cap)
 static void note_left_out(ctx_t *c, const ma_set *set)
 {
     int i, any = 0, more = 0;
+    char why[300];
     for (i = 0; i < set->n; i++) {
         const ma_mod *m = &set->mod[i];
         if (!m->enabled || m->state != MA_SKIPPED) continue;
-        if (!any) note(c, "These code mods were left out:\r\n");
+        plain_why(m, why, sizeof why);
+        reason(c, "%s: %s\r\n", m->nameu, m->why);
+        add_left(c, m->pack >= 0 ? set->pack[m->pack].nameu : m->nameu, m->nameu, m->title, why);
+        if (!any) note(c, "%s\r\n\r\n", T_LIST_HEAD);
         any = 1;
         if (strlen(c->notice) > NOTE_LIST_MAX) { more++; continue; }
-        note(c, "  %s: %s\r\n", m->nameu, m->why);
+        note(c, "%s: %s\r\n", m->title[0] ? m->title : m->nameu, why);
     }
-    if (more) note(c, "  and %d more\r\n", more);
+    if (more) { note(c, T_LIST_MORE, more); note(c, "\r\n"); }
+    if (any) note(c, "\r\n%s", T_LIST_END);
+}
+
+/* No mod can be used, and no single one is to blame. */
+static void note_all(ctx_t *c, const char *text, const char *why, const char *exactly)
+{
+    reason(c, "%s\r\n", exactly);
+    logf_("FAILED: %s", exactly);
+    add_left(c, "*", "", "", why);
+    c->notice[0] = 0;
+    note(c, "%s", text);
 }
 
 static void finish(ctx_t *c, cm_result *res)
 {
+    memcpy(res->left, c->left, sizeof res->left);
+    res->nleft = c->nleft;
     if (c->notice[0]) {
-        note(c, "\r\nDetails: Mods\\code_mods.log");
         MultiByteToWideChar(CP_UTF8, 0, c->notice, -1, res->notice, 4096);
         res->notice[4095] = 0;
     }
@@ -555,10 +655,10 @@ static int build(ctx_t *c, ma_set *set, const char *fp, const char *core_id, cm_
         Sleep(500);
     }
 
-    progress(c, 35, L"Preparing your code mods...");
+    progress(c, 35, T_MODS);
     if (!sync_source(c, core_id, why, sizeof why) || !extract_assets(c, why, sizeof why)) {
-        note(c, "Your code mods could not be built, so the game starts without them.\r\n%s\r\n", why);
-        logf_("FAILED: %s", why);
+        note_all(c, T_LOADER_BROKEN, T_LOADER_BROKEN, why);
+        res->no_build = 1;
         write_state(c, fp, "failed", "");
         if (lock != INVALID_HANDLE_VALUE) CloseHandle(lock);
         return CM_FAILED;
@@ -583,7 +683,6 @@ static int build(ctx_t *c, ma_set *set, const char *fp, const char *core_id, cm_
         if (!ma_apply_all(src, set)) {
             ma_free(src);
             note_left_out(c, set);
-            note(c, "\r\nNone of your code mods could be applied, so the game starts without them.\r\n");
             logf_("nothing left to build: starting the core game");
             write_state(c, fp, "failed", "");
             if (lock != INVALID_HANDLE_VALUE) CloseHandle(lock);
@@ -601,7 +700,7 @@ static int build(ctx_t *c, ma_set *set, const char *fp, const char *core_id, cm_
             for (k = 0; old[k]; k++) { _snwprintf(p, P, L"%ls\\%ls", c->build, old[k]); DeleteFileW(p); }
         }
         logf_("compiling with: %s", mods);
-        progress(c, 45, L"Building your code mods: %hs", mods);
+        progress(c, 45, T_MODS);
         {
             DWORD tc = GetTickCount();
             int code = run_bmk(c, &output);
@@ -649,15 +748,12 @@ static int build(ctx_t *c, ma_set *set, const char *fp, const char *core_id, cm_
     res->seconds = (GetTickCount() - t0) / 1000.0;
     if (rc == CM_BUILT) {
         note_left_out(c, set);
-        if (c->notice[0]) note(c, "\r\nThe game starts with: %s\r\n", mods);
         logf_("BUILT in %.1f s: Mods\\core\\%ls.exe with %s", res->seconds, OUT_NAME, mods);
         write_state(c, fp, "ok", mods);
         wcscpy(res->exe, dest);
     } else {
         note_left_out(c, set);
-        note(c, "%sYour code mods could not be built, so the game starts without them.\r\n%s\r\n",
-             c->notice[0] ? "\r\n" : "", why);
-        logf_("FAILED: %s", why);
+        note_all(c, T_ALL_BROKEN, T_WHY_BROKEN, why);
         write_state(c, fp, "failed", "");
     }
     if (lock != INVALID_HANDLE_VALUE) CloseHandle(lock);
@@ -683,8 +779,7 @@ static void check_core_match(ctx_t *c)
         for (i = 0; i < 32; i++) sprintf(have + 2 * i, "%02x", man[8 + i]);
         if (strcmp(want, have)) {
             logf_("warning: the core source pack (%.12s) is not the core game's build (%.12s)", want, have);
-            note(c, "Note: your code mods are built on an older core than the game has without "
-                    "them. Reinstall the mod loader to update the core source.\r\n");
+            note(c, "%s\r\n\r\n", T_LOADER_BROKEN);
         }
     }
     free(man);
@@ -748,7 +843,7 @@ void codemods_prepare(const wchar_t *root, const wchar_t *core, int flags,
     if (exists(p) || (flags & CM_SHIFT_HELD)) {
         logf_("%s: code mods are off, starting the core game",
               (flags & CM_SHIFT_HELD) ? "Shift held" : "Mods\\code_mods_off found");
-        if (flags & CM_SHIFT_HELD) note(c, "Shift was held: starting without code mods.\r\n");
+        if (flags & CM_SHIFT_HELD) note(c, "Shift held");       /* only says that there is something to say */
         res->status = CM_OFF;
         goto out;
     }
@@ -793,17 +888,21 @@ void codemods_prepare(const wchar_t *root, const wchar_t *core, int flags,
         wchar_t exe[P];
         _snwprintf(p, P, L"%ls\\notice.txt", c->build);
         read_small(p, c->notice, sizeof c->notice - 64);
+        _snwprintf(p, P, L"%ls\\left_out.txt", c->build);
+        c->nleft = codemods_read_left(p, c->left, CM_MAXLEFT);
+        _snwprintf(p, P, L"%ls\\reasons.txt", c->build);
+        read_small(p, c->reasons, sizeof c->reasons);
         _snwprintf(exe, P, L"%ls\\%ls.exe", c->core, OUT_NAME);
         if (!strcmp(st.result, "ok") && exists(exe)) {
             logf_("same code mods as the last build: starting Mods\\core\\%ls.exe", OUT_NAME);
-            if (c->notice[0]) logf_("%s", c->notice);
+            if (c->reasons[0]) logf_("left out then:\r\n%s", c->reasons);
             wcscpy(res->exe, exe);
             res->status = CM_CACHED;
             goto out;
         }
         if (!strcmp(st.result, "failed")) {
             logf_("same code mods as the last boot, which could not be built: starting the core game");
-            if (c->notice[0]) logf_("%s", c->notice);
+            if (c->reasons[0]) logf_("left out then:\r\n%s", c->reasons);
             res->status = CM_FAILED;
             goto out;
         }
@@ -811,19 +910,19 @@ void codemods_prepare(const wchar_t *root, const wchar_t *core, int flags,
 
     _snwprintf(p, P, L"%ls\\bin\\bmk.exe", c->kit);
     if (!exists(p)) {
-        note(c, "Your code mods need the compiler kit, which is not installed (Mods\\core\\kit), "
-                "so the game starts without them.\r\n");
-        logf_("FAILED: no compiler kit at Mods\\core\\kit");
+        note_all(c, T_ALL_NEWER, T_WHY_NEWER, "no compiler kit at Mods\\core\\kit");
+        res->no_build = 1;
         write_state(c, fp, "failed", "");
         res->status = CM_FAILED;
         res->fresh = 1;
         goto out;
     }
     if (paths_bad) {
-        note(c, "The game folder's path is too long, or has letters the compiler cannot take, "
-                "so code mods cannot be built (Mods\\core is %d characters; the most is %d, plain "
-                "letters only). Move the game to a shorter folder.\r\n", (int)wcslen(c->core), CORE_PATH_MAX);
-        logf_("FAILED: the path to Mods\\core does not suit the compiler and has no short form");
+        char exactly[300];
+        sprintf(exactly, "the path to Mods\\core is too long or has letters the compiler cannot take, and it "
+                "has no short form (%d characters; the most is %d, plain letters only)", (int)wcslen(c->core), CORE_PATH_MAX);
+        note_all(c, T_BAD_FOLDER, T_WHY_BROKEN, exactly);
+        res->no_build = 1;
         write_state(c, fp, "failed", "");
         res->status = CM_FAILED;
         res->fresh = 1;
@@ -831,9 +930,8 @@ void codemods_prepare(const wchar_t *root, const wchar_t *core, int flags,
     }
     _snwprintf(p, P, L"%ls\\%ls", c->source, MAIN_BMX);
     if (!exists(p) || !strcmp(core_id, "none")) {
-        note(c, "The core source pack is missing (Mods\\core\\source), so code mods cannot be "
-                "built. Reinstall the mod loader.\r\n");
-        logf_("FAILED: no core source pack at Mods\\core\\source");
+        note_all(c, T_ALL_NEWER, T_WHY_NEWER, "no core source pack at Mods\\core\\source");
+        res->no_build = 1;
         write_state(c, fp, "failed", "");
         res->status = CM_FAILED;
         res->fresh = 1;

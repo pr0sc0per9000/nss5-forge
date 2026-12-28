@@ -10,14 +10,15 @@ plus a message saying why.
 | Situation | What happens |
 |---|---|
 | No code mods | The core game, exactly as before. Nothing is built. |
-| A code mod added, changed, removed or turned off | "Building your code mods" in the progress window, about 4 s (first time about 10 s), then the game. |
+| A code mod added, changed, removed or turned off | "Getting your mods ready..." in the progress window, about 4 s (first time about 10 s), then the game. |
 | Same code mods as last time | The game starts at once with the exe built last time. |
-| A mod has a bad anchor, a missing requirement, or does not compile | That mod is left out, the rest are built, and a dialog lists what was left out and why. |
+| A mod has a bad anchor, a missing requirement, or does not compile | That mod is left out, the rest are built, and a dialog lists them with a plain reason. |
+| The zip of a mod or a pack lies in `Mods` | "Adding NAME...", it is unpacked and built, the zip is put away. If the new version doesn't work, the old one is back and a dialog says so. |
 | Nothing can be built (no kit, every mod broken, the compiler fails) | The core game, with a dialog saying why. The same broken set does not rebuild on every boot. |
 | Shift held while the game starts | The core game this once, no build. |
 
-Every boot writes `Mods\code_mods.log`. The game's own **Mods** button on the main menu opens
-the Mods folder, so the log is one click away. A later boot with the same problem shows a
+Every boot writes `Mods\code_mods.log` with the exact reasons; dialogs and the Mods menu only say
+it in plain words. A later boot with the same problem shows a
 short line in the progress window instead of the dialog again.
 
 Switches:
@@ -69,11 +70,56 @@ The rules are in four places that must stay in step: `launcher/modapply.c` (`ma_
 `winmm.c` (`place_of`, `read_order_packs`), `scripts/mod_folders.py` and
 `mods/forge-lib/code/core.bmx` (`ForgePackMods`). `test_codemods.py` checks each.
 
+## The Mods menu and updates
+
+The launcher runs as long as the game does, and is the other half of the game's Mods menu. They
+talk through two small text files in `Mods\core` (UTF-8, tabs, written to `.new` and renamed):
+
+- `mods_state.txt`, written by the launcher before the game starts and when something changes:
+  `nss5-mods`, 1, a serial; `check`, off/running/ok/failed, time of the last good check; `zips`,
+  how many zips lie in `Mods`; and one `item` line per mod: kind (loader, pack, mod, files), id
+  (the folder name, `core` for the loader), name, installed version, newer version or empty, 0,
+  on/off, state, description, what is new, page. States: `ok`, `added`, `updated`,
+  `failed: why`, `left out: why`. Mods inside a pack are not listed.
+- `mods_request.txt`, written by the game: `check`, `on` or `off` and an id, `restart`. A check
+  is made while the game runs. The rest is done when the game has ended, as lines in
+  `load_order.txt`; every other line of that file stays as it is.
+
+The check reads `https://github.com/OWNER/REPO/releases/latest/download/update.ini` for every item
+with `github=OWNER/REPO` in its `mod.ini` or `pack.ini`: https only, github.com and
+githubusercontent.com only, at most 16 KB and 10 seconds each, in the background. It never delays
+the game and is silent when it fails. The last result is kept in `mods_check.txt`.
+
+    id=PL addon expansion
+    version=1.2.0
+    page=https://www.nexusmods.com/...      (Nexus Mods or GitHub, anything else is ignored)
+    new=One line about what is new
+
+To tell players about a new version of a mod or a pack:
+
+1. Raise `version=` in its `mod.ini` or `pack.ini`. It needs `github=OWNER/REPO` there too.
+2. `python modloader/publish_mod.py <folder> --new "One line" --page URL` writes the zip and the
+   `update.ini`.
+3. Put the zip on the page players know, then make a GitHub release with both files
+   (`--publish` does that part). Not as a pre-release: those are never the latest one.
+
+Versions are compared number by number; `1.2.0-beta` is older than `1.2.0`. The page can be
+changed later by replacing `update.ini` in the release.
+
+**Zips.** At every start, before the build, the launcher unpacks each zip in `Mods`: one folder
+with a `mod.ini`, a `pack.ini` or a `GameMedia`, at the top, in one wrapper folder or as
+`Mods/NAME`. It refuses a zip that is damaged, has a password, holds a program or a script,
+names a file outside its folder, or unpacks to more than 2 GB. The version before stays in
+`Mods\core\drop\old`, and comes back when the mod is left out of the build, when the build fails,
+or when the game ends before it shows a window. On or off, and the place in `load_order.txt`, stay
+as they were. `Mods\core\drop\drop.log` says what was done.
+
 ## How it works
 
 ```
 Play -> NSS5.exe -> winmm.dll anchor -> Mods\core\launcher.exe
           launcher: refill nss5_forge.exe (as before)
+                    zips in Mods: unpack (drop.c)
                     codemods_prepare():
                       scan Mods for mod.ini folders, read load_order.txt
                       fingerprint = builder id + core.id + kit.id + every mod file
@@ -85,6 +131,8 @@ Play -> NSS5.exe -> winmm.dll anchor -> Mods\core\launcher.exe
                             patch the PE header (GUI, large address aware) like pack.py
                             move to Mods\core\nss5_forge_mods.exe
           starts nss5_forge_mods.exe or nss5_forge.exe
+          while it runs: update check, requests from the Mods menu
+          afterwards: mods on or off, start again if the menu asked for it
 ```
 
 Files, all under the game folder's `Mods\core`:
@@ -93,7 +141,8 @@ Files, all under the game folder's `Mods\core`:
 |---|---|---|
 | `source\` | The core source pack: `nss5_assembled.bmx`, the six third-party units it imports, `extern\` (steamnull.c, minizip), `core.id` | 1.8 MB (0.31 MB zipped) |
 | `kit\` | The compiler kit: bmk, bcc (the project's patched one), fasm, 54 modules' `.i`/`.a`, 93 MinGW files, `kit.id`, README and licence | 41 MB (15.4 MB zipped) |
-| `build\` | Work folder: source copy, `Inc\` (the 11 embedded files, from the player's NSS5.exe), the modded `.bmx`, unit objects, `compile.log`, `state.txt`, `notice.txt` | 8.7 MB |
+| `build\` | Work folder: source copy, `Inc\` (the 11 embedded files, from the player's NSS5.exe), the modded `.bmx`, unit objects, `compile.log`, `state.txt`, `notice.txt`, `reasons.txt`, `left_out.txt` | 8.7 MB |
+| `drop\` | Zips that were put in or refused, and the version before | as big as the mods |
 | `nss5_forge_mods.exe` | The last good code-mod build | 9.5 MB |
 | `forge_build.exe` | The same build in a console, for modders | 50 KB |
 
@@ -109,6 +158,9 @@ Code:
   returning each asset's path) and public sha256 streaming.
 - `winmm.c` treats any `Mods\core\nss5_forge*.exe` as our build, so the code-mod exe gets
   the same game-data redirect as `nss5_forge.exe`.
+- `launcher/drop.c` puts in the zips, `unzip.c` reads them (the setup uses it too), `mods_state.c`
+  has the two files and `load_order.txt`, `check.c` and `net.c` are the update check, and
+  `texts.h` has every text a player can read.
 - `kit/make_kit.py` makes `source\` and `kit\` from the dev tree. `pack_release.py --packs`
   puts them in a release.
 
@@ -167,7 +219,8 @@ instead of breaking the first line, and whitespace means ASCII whitespace.
 folder in name order: its name, on or off, and the path and sha256 of `mod.ini` and every
 file the build reads (`*.bmx`, `code\*.bmx`, `*.tsv`, `hooks\*.tsv`, `replace\*.bmx`).
 A content-only change in a mod folder (art) does not rebuild. `build\state.txt` keeps the
-last fingerprint and its result (`ok` or `failed`), `build\notice.txt` the message.
+last fingerprint and its result (`ok` or `failed`), `build\notice.txt` the message,
+`build\reasons.txt` the exact reasons and `build\left_out.txt` the list for the Mods menu.
 
 - Unchanged set and `ok`: start the cached `nss5_forge_mods.exe`.
 - Unchanged set and `failed`: start the core exe at once, no rebuild; the message is in the
@@ -210,6 +263,11 @@ modpack, forge-autotest and striker-roles, run through `scripts/autotest.py`, pa
 `expect forge.selftest`, shows the Modpack's F11 label and the Striker Roles "Role" button on
 the Formation screen, and plays a match.
 
+`python modloader/kit/test_updates.py <work>` tests the Mods menu's other half in about half a
+minute, with a stand-in for the game and the compiler (`kit/fake_game.c`) and a server on this
+computer instead of GitHub: the check and what it must not show, on and off, restart, zips that
+work, zips that are refused, and the old version coming back.
+
 ## For modders
 
 Run `Mods\core\forge_build.exe` from a console: it does exactly what the launcher does before
@@ -221,13 +279,14 @@ modded source in `Mods\core\build\nss5_forge_mods.bmx`.
 ## Release steps
 
 1. Build the core as now, then `python modloader/kit/make_kit.py <packs> --verify` from the
-   same `src/assembled`, then `python modloader/build.py --version TAG --offline`.
+   same `src/assembled`, then `python modloader/build.py --version TAG`.
 2. Sign `winmm.dll`, `launcher.exe` and `forge_build.exe`.
-3. `python modloader/pack_release.py <exe> <out> --version TAG --packs <packs>` writes the
-   player zip (with `Mods\core\source` and `forge_build.exe`, 1.5 MB) and
-   `<out>-compiler-kit.zip` (15.4 MB).
-4. Attach the player zip as `NSS5-Mod-Loader-TAG.zip`, `nss5_forge.exe.stripped` and
-   `refill.bin` to the GitHub release. CI puts that zip on the download branch as it is, so the
+3. `python modloader/pack_release.py <exe> <out> --version TAG --packs <packs> --new "One line"`
+   lays out the game folder's files (with `Mods\core\source` and `forge_build.exe`, 1.5 MB), and
+   writes `update.ini` and `<out>-compiler-kit.zip` (15.4 MB).
+4. `python modloader/installer/make_setup.py <out> <setup exe> --version TAG`, then sign the setup.
+5. Attach the player zip as `NSS5-Mod-Loader-TAG.zip`, `update.ini`, `nss5_forge.exe.stripped` and
+   `refill.bin` to the GitHub release, not marked as a pre-release. CI puts that zip on the download branch as it is, so the
    signature stays valid. The compiler kit is not in a release yet.
 
 ## Risks
@@ -245,7 +304,9 @@ modded source in `Mods\core\build\nss5_forge_mods.bmx`.
   does to the save itself is off until it builds again.
 - Packs need the loader that knows them (winmm.dll in the game folder and in `Mods\core`,
   launcher.exe) and the forge-lib that knows them. An older loader starts the core game with no
-  mods; an older forge-lib builds but finds no art. The launcher's own update replaces neither.
+  mods; an older forge-lib builds but finds no art.
+- Disk space: the version before and the last zip of every mod stay in `Mods\core\drop`. For a
+  1.3 GB pack that is up to three times its size.
 - Two mods hooking the same anchor stack in requires order, then name order, as in
   build_mods.py. A clash between two mods' own names is a compile error and leaves the later
   mod out, which may not be the one at fault.

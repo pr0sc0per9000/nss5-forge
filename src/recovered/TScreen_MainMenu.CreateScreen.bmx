@@ -171,8 +171,8 @@
 		y :+ h + 10
 		g_mainmenu_screen.AddGadget(TButton.CreateButton("mainmenu_options", GetText("Options"), x, y, w, h, 1, 3, "FFFFFF", "FFFFFF", g_mainmenu_imgOptions, TScreen_Options.SetUpScreen, 1.0, 1, ""))
 		y :+ h + 10
-		' MOD LOADER: Mods button, opens the Mods folder
-		g_mainmenu_screen.AddGadget(TButton.CreateButton("mainmenu_mods", "Mods", x, y, w, h, 1, 3, "FFFFFF", "FFFFFF", g_mainmenu_imgMods, ButtonMods, 1.0, 1, ""))
+		' MOD LOADER: Mods button, opens the Mods screen
+		g_mainmenu_screen.AddGadget(TButton.CreateButton("mainmenu_mods", ModsMenuText("title"), x, y, w, h, 1, 3, "FFFFFF", "FFFFFF", g_mainmenu_imgMods, ButtonMods, 1.0, 1, ""))
 		y :+ h + 10
 		g_mainmenu_screen.AddGadget(TButton.CreateButton("quit", GetText("Quit"), x, y, w, h, 1, 3, "FFFFFF", "FFFFFF", g_imgQuit, ButtonQuit, 1.0, 1, ""))
 		x = 536
@@ -227,5 +227,6 @@
 		g_mainmenu_panSocial.AddChild(g_mainmenu_btnFacebook)
 		g_mainmenu_panSocial.AddChild(g_mainmenu_btnTwitter)
 		g_mainmenu_panSocial.AddChild(g_mainmenu_btnMobile)
+		ModsMenuMakeBadge()   ' MOD LOADER: the red badge on the Mods button
 		LoadCredits()
 	End Function

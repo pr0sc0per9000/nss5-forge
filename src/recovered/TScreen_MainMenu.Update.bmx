@@ -30,3 +30,4 @@ If g_mm_items.Length > 0 And g_now > g_mm_lasttime + g_mm_delay + 1500 And TScre
 	g_mm_index :+ 1
 	If g_mm_index >= g_mm_items.Length Then g_mm_index = 0
 End If
+ModsMenuTick()   ' MOD LOADER: the red badge on the Mods button

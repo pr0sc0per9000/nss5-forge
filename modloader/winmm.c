@@ -23,6 +23,7 @@
 #include <string.h>
 #include <wchar.h>
 #include "exports.h"
+#include "launcher/texts.h"
 
 #define LOADER_VERSION "0.1"
 #define NSS5_SHA256 "37d566150483da1ecba03b4b2421307fc741a26a63c3092c9a154de21535e8eb"
@@ -314,12 +315,8 @@ static const wchar_t *redirect_a(const char *path, wchar_t *buf)
 
 /* ------------------------------------------------------------------ load order */
 
-static const char ORDER_HEADER[] =
-    "# NSS5 mod load order. One folder from Mods per line.\r\n"
-    "# When two mods change the same file, the lower one wins.\r\n"
-    "# Put # in front of a line to turn that mod off.\r\n";
-static const char ORDER_HEADER_PACKS[] =
-    "# A pack's folder name stands for every mod inside it.\r\n";
+static const char ORDER_HEADER[] = T_ORDER_HEADER;
+static const char ORDER_HEADER_PACKS[] = T_ORDER_PACKS;
 
 /* A pack: a folder in Mods with a pack.ini and no mod.ini. Its mods are the folders one level
  * inside it. A pack is on without a line in load_order.txt; "#name" turns a pack, or one mod
