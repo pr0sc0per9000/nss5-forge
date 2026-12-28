@@ -2,11 +2,12 @@ name: Mod loader zip
 
 # Keeps NSS5-Mod-Loader.zip on the download branch current. INSTALL.md links it.
 #
-#   push to main touching modloader/   rebuild winmm.dll and launcher.exe, publish
-#   release published                  take that release's game part if it has one, publish
+#   release published                  publish the signed zip attached to it, as it is
+#   push to main touching modloader/   the same zip, so nothing unsigned goes out
 #   pull request touching modloader/   build only, zip uploaded as an artifact
 #
-# CI cannot build the game itself (it needs NSS5.exe). download_zip.py takes the game part
+# A release without that zip gets one built here, unsigned. CI cannot build the game itself
+# (it needs NSS5.exe). download_zip.py takes the game part
 # from the newest release when it carries nss5_forge.exe.stripped and refill.bin, otherwise
 # from the zip already on the branch. The compiler is the 32-bit MinGW the BlitzMax toolchain
 # ships, the same one modloader/build.py uses locally.
@@ -86,9 +87,9 @@ jobs:
           zip=$(git hash-object -w --no-filters "$RUNNER_TEMP/NSS5-Mod-Loader.zip")
           readme=$(printf '%s\n' \
             '# NSS5-Mod-Loader.zip' '' \
-            'Built by `.github/workflows/modloader.yml` on main. Do not edit by hand.' '' \
+            'Put here by `.github/workflows/modloader.yml`. Do not edit by hand.' '' \
             'How to install: [INSTALL.md](https://github.com/pr0sc0per9000/nss5-forge/blob/main/INSTALL.md)' \
             | git hash-object -w --stdin)
           tree=$(printf '100644 blob %s\tNSS5-Mod-Loader.zip\n100644 blob %s\tREADME.md\n' "$zip" "$readme" | git mktree)
-          commit=$(git commit-tree "$tree" -m "Build NSS5-Mod-Loader.zip from main $(git rev-parse --short HEAD)")
+          commit=$(git commit-tree "$tree" -m "NSS5-Mod-Loader.zip")
           git push -f origin "$commit:refs/heads/download"
