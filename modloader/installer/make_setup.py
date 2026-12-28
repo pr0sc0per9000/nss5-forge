@@ -66,7 +66,8 @@ def payload(folder, version):
     if there != version:
         sys.exit("the folder is version %s, not %s" % (there, version))
     out = io.BytesIO()
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+    # not compressed: a virus scanner can look into every file. Packed, some took the setup for a trojan.
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as z:
         # winmm.dll first: the setup takes it away first and puts it back last
         for rel in sorted(files, key=lambda r: ("/" in r, r)):
             z.write(files[rel], rel)
